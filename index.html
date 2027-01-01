@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Toronto Cellular Heatmap</title>
+<meta name="description" content="Plan a trip across Toronto and compare routes by estimated cellular reception, on an interactive heatmap of signal strength by carrier. It is a simple path-loss model over crowdsourced cell positions.">
+<style>
+:root{--bg:#fff;--fg:#17202a;--mut:#5d6873;--line:#d8dde3;--panel:#f4f6f8}
+@media (prefers-color-scheme:dark){:root{--bg:#12161b;--fg:#e8edf2;--mut:#9aa6b2;--line:#2c343d;--panel:#1a2027}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;max-width:960px;margin:auto;padding:16px}
+a{color:inherit}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:16px 0 2px}p{margin:6px 0;color:var(--mut)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0;align-items:end}
+label{display:grid;gap:2px;font-size:12px;color:var(--mut)}
+label.c{display:flex;gap:5px;align-items:center}
+select,button,input[type=text]{font:inherit;padding:5px 8px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+input[type=text]{background:var(--bg);min-width:0;width:100%;box-sizing:border-box}
+button{cursor:pointer}
+button.primary{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
+button[aria-pressed=true]{border-color:var(--fg);box-shadow:inset 0 0 0 1px var(--fg)}
+canvas{width:100%;display:block;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:crosshair}
+#out{background:var(--panel);border-radius:8px;padding:10px;margin:8px 0;min-height:2.9em}
+.key{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.place{flex:1 1 250px;display:flex;gap:6px;align-items:end}.place label{flex:1}
+#tripStatus{min-height:1.45em}#tripStatus.error{color:var(--fg);font-weight:600}
+#routes{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.route{display:grid;gap:4px;width:100%;text-align:left;padding:10px 12px;border-radius:8px}
+.route span{display:block}.route .badges{display:flex;gap:6px;min-height:0}
+.badge{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;border:1px solid var(--mut)}
+.badge.best{background:#1f6f54;border-color:#1f6f54;color:#fff}
+.route .name{font-weight:600;font-size:15px}
+.route .facts{color:var(--mut);font-size:13px}.route .facts b{color:var(--fg);font-size:15px}
+.strip{height:10px;border-radius:3px;border:1px solid var(--line)}
+</style></head><body>
+<h1>Toronto Cellular Heatmap</h1>
+<p>Estimated signal strength (RSRP) from distance to the nearest cell and the surroundings. A model, not a measurement.</p>
+
+<h2>Find the route with the best reception</h2>
+<p>Enter a trip to compare the ways to get there. Routes are scored for the carrier and settings chosen under Map settings.</p>
+<form id="trip" class="row">
+<div class="place"><label>From<input type="text" id="from" list="places" placeholder="Address or place in Toronto" autocomplete="off"></label><button type="button" id="pickFrom" aria-pressed="false">Pick on map</button></div>
+<div class="place"><label>To<input type="text" id="to" list="places" placeholder="Address or place in Toronto" autocomplete="off"></label><button type="button" id="pickTo" aria-pressed="false">Pick on map</button></div>
+<label>Travel by<select id="mode"><option value="car">Car</option><option value="bike">Bike</option><option value="foot">Walk</option></select></label>
+<button type="submit" class="primary" id="find">Find routes</button><button type="button" id="swap">Swap</button><button type="button" id="clearTrip">Clear</button>
+</form>
+<datalist id="places"></datalist>
+<p id="tripStatus" role="status"></p>
+<ol id="routes"></ol>
+
+<h2>Map settings</h2>
+<div class="row">
+<label>Carrier<select id="net"><option value="all">Any carrier</option><option value="rogers">Rogers</option><option value="bt">Bell + Telus</option><option value="freedom">Freedom</option></select></label>
+<label>Technology<select id="tech"><option value="4g5g">4G + 5G</option><option value="LTE">4G (LTE)</option><option value="NR">5G (NR)</option></select></label>
+<label>Frequency<select id="freq"><option value="700">700 MHz</option><option value="850">850 MHz</option><option value="1900" selected>1900 MHz</option><option value="2600">2600 MHz</option><option value="3500">3500 MHz</option></select></label>
+<label>Environment<select id="env"><option value="auto">Auto (cell density)</option><option value="2.9">Open area</option><option value="3.2">Suburban</option><option value="3.5">Urban</option><option value="3.8">Downtown</option></select></label>
+<label class="c"><input type="checkbox" id="heat" checked>Heatmap</label>
+<label>Heatmap strength<input type="range" id="alpha" min="20" max="90" value="55"></label>
+<label>Go to<select id="go"><option value="">Choose a place</option></select></label>
+<label class="c"><input type="checkbox" id="in">Indoors</label>
+<label class="c"><input type="checkbox" id="dots" checked>Show cells</label>
+<button id="zi">Zoom in</button><button id="zo">Zoom out</button><button id="home">Reset</button>
+</div>
+<canvas id="map"></canvas>
+<p id="mapnote">Scroll or pinch to zoom, drag to move. Loading street map…</p>
+<div class="key" id="key"></div>
+<div id="out">Tap or click the map to inspect a point.</div>
+<p>Model: RSRP = transmit power per resource element (30 dBm, assumed) − path loss at 1 m − 10·n·log10(distance) − 15 dB if indoors. The exponent n is 2.9 to 3.8 depending on environment. Auto guesses the environment from how many cells are within 500 m.</p>
+<p>Route score: each route is checked every 50 m. A point scores 1 at −90 dBm or better, 0 at −125 dBm or worse, and in proportion in between. The score is the average along the route, out of 100. Weak signal means below −110 dBm. Routes within a point of the best score count as equal, and the fastest of them is listed first.</p>
+<p>Limits: cell positions are estimates from phone reports, not surveyed towers. Antenna height and direction, terrain and individual buildings are ignored.</p>
+<p>Cell data: <a href="https://opencellid.org">OpenCelliD</a>, licensed CC BY-SA 4.0. Street map: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Routes: <a href="https://project-osrm.org">OSRM</a>, hosted by <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>. Address search: <a href="https://nominatim.org">Nominatim</a>. Both use © OpenStreetMap data.</p>
+<script src="js/cells.js"></script>
+<script src="js/signal.js"></script>
+<script src="js/routing.js"></script>
+<script src="js/app.js"></script>
+</body></html>
